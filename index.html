@@ -34,6 +34,13 @@
     .hint{font-size:12px;line-height:1.45}
     #status{min-height:22px;font-size:13px;color:#607080;margin-top:8px}
     .hidden{display:none!important}
+    .actions-inline{display:inline-flex;gap:6px;margin-top:5px;align-items:center}
+    .icon-btn{padding:6px 9px;font-size:12px;line-height:1}
+    .edit-panel{flex-basis:100%;background:#f7f9fc;border:1px solid #e2e8f0;border-radius:12px;padding:10px;margin-top:8px}
+    .edit-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+    .edit-row:last-child{margin-bottom:0}
+    .edit-row label{margin:0;min-width:85px;color:#142536;font-size:13px}
+    .edit-row input{padding:8px 10px;font-size:15px;flex:1;min-width:110px}
     footer{text-align:center;color:#718096;font-size:11px;padding:12px}
   </style>
 </head>
@@ -111,13 +118,15 @@
 
     let historyData = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
     let current = JSON.parse(localStorage.getItem(CURRENT_KEY) || 'null');
+    const openDetails = new Set();
+    const openEdits = new Set();
 
     const persistHistory = () => localStorage.setItem(HISTORY_KEY, JSON.stringify(historyData));
     const persistCurrent = () => {
       if (current) localStorage.setItem(CURRENT_KEY, JSON.stringify(current));
       else localStorage.removeItem(CURRENT_KEY);
     };
-    const total = levels => levels.reduce((sum, item) => sum + item.qty, 0);
+    const total = levels => levels.reduce((sum, item) => sum + Number(item.qty || 0), 0);
     const setStatus = text => { $('status').textContent = text; };
     const esc = s => String(s).replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -208,30 +217,102 @@
     }
 
     function renderSummary() {
-      const grand = historyData.reduce((sum, h) => sum + h.total, 0);
+      const grand = historyData.reduce((sum, h) => sum + Number(h.total || 0), 0);
       $('grandTotal').textContent = grand;
       $('caseCount').textContent = historyData.length;
 
       $('history').innerHTML = historyData.length
-        ? historyData.map((h, i) => `
-            <div class="history-entry">
-              <div>
-                <strong>Caisse ${esc(h.id)}</strong>
-                <small>${new Date(h.finished).toLocaleString('fr-FR')} • ${h.levels.length} niveaux</small>
+        ? historyData.map((h, i) => {
+            const isDetailOpen = openDetails.has(i);
+            const isEditOpen = openEdits.has(i);
+            const levelsHtml = h.levels.map((e, lvlIdx) => `
+              <div class="edit-row">
+                <label for="edit-${i}-${lvlIdx}">Niveau ${e.index}</label>
+                <input id="edit-${i}-${lvlIdx}" type="number" min="0" step="1" value="${Number(e.qty || 0)}" data-edit-case="${i}" data-edit-lvl="${lvlIdx}">
               </div>
-              <div style="text-align:right">
-                <strong>${h.total} pièces</strong><br>
-                <button class="secondary" style="padding:6px 9px;margin-top:5px;font-size:12px" data-detail="${i}">Détails</button>
+            `).join('');
+
+            return `
+              <div class="history-entry">
+                <div>
+                  <strong>Caisse ${esc(h.id)}</strong>
+                  <small>${new Date(h.finished).toLocaleString('fr-FR')} • ${h.levels.length} niveaux</small>
+                </div>
+                <div style="text-align:right">
+                  <strong>${h.total} pièces</strong><br>
+                  <div class="actions-inline">
+                    <button class="secondary icon-btn" data-detail="${i}">Détails</button>
+                    <button class="secondary icon-btn" data-edit="${i}" title="Modifier les quantités" aria-label="Modifier les quantités de la caisse ${esc(h.id)}">✏️</button>
+                  </div>
+                </div>
+                <div class="hint ${isDetailOpen ? '' : 'hidden'}" style="flex-basis:100%" id="detail${i}">
+                  ${h.levels.map(e => `Niveau ${e.index} : ${e.qty} pièces`).join(' • ')}
+                </div>
+                <div class="edit-panel ${isEditOpen ? '' : 'hidden'}" id="editPanel${i}">
+                  ${levelsHtml || '<div class="hint">Aucun niveau à modifier.</div>'}
+                  <div class="row" style="margin-top:10px">
+                    <button class="primary" style="padding:9px 12px;font-size:13px" data-save-edit="${i}">Enregistrer</button>
+                    <button class="secondary" style="padding:9px 12px;font-size:13px" data-cancel-edit="${i}">Annuler</button>
+                  </div>
+                </div>
               </div>
-              <div class="hint hidden" style="flex-basis:100%" id="detail${i}">
-                ${h.levels.map(e => `Niveau ${e.index} : ${e.qty} pièces`).join(' • ')}
-              </div>
-            </div>
-          `).join('')
+            `;
+          }).join('')
         : '<div class="hint">Les caisses terminées apparaîtront ici.</div>';
 
       document.querySelectorAll('[data-detail]').forEach(btn => {
-        btn.onclick = () => $('detail' + btn.dataset.detail).classList.toggle('hidden');
+        btn.onclick = () => {
+          const idx = +btn.dataset.detail;
+          if (openDetails.has(idx)) openDetails.delete(idx);
+          else openDetails.add(idx);
+          renderSummary();
+        };
+      });
+
+      document.querySelectorAll('[data-edit]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = +btn.dataset.edit;
+          if (openEdits.has(idx)) openEdits.delete(idx);
+          else openEdits.add(idx);
+          renderSummary();
+        };
+      });
+
+      document.querySelectorAll('[data-cancel-edit]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = +btn.dataset.cancelEdit;
+          openEdits.delete(idx);
+          renderSummary();
+        };
+      });
+
+      document.querySelectorAll('[data-save-edit]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = +btn.dataset.saveEdit;
+          const record = historyData[idx];
+          if (!record) return;
+
+          const inputs = document.querySelectorAll(`[data-edit-case="${idx}"]`);
+          const nextLevels = record.levels.map((lvl, lvlIdx) => {
+            const input = inputs[lvlIdx];
+            const val = input ? Number(input.value) : Number(lvl.qty || 0);
+            if (!Number.isFinite(val) || val < 0) return null;
+            return { ...lvl, qty: Math.floor(val) };
+          });
+
+          if (nextLevels.some(x => x === null)) {
+            alert('Merci de saisir une quantité valide (0 ou plus) pour chaque niveau.');
+            return;
+          }
+
+          record.levels = nextLevels;
+          record.total = total(record.levels);
+          persistHistory();
+          openEdits.delete(idx);
+          openDetails.add(idx);
+          renderSummary();
+          setStatus(`Caisse ${record.id} mise à jour (${record.total} pièces).`);
+        };
       });
     }
 
@@ -278,6 +359,8 @@
     $('clearBtn').onclick = () => {
       if (!confirm("Effacer définitivement tout l'historique ?")) return;
       historyData = [];
+      openDetails.clear();
+      openEdits.clear();
       persistHistory();
       renderSummary();
       if (!current || !current.levels.length) {
