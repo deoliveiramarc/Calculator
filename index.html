@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#102a43">
+  <title>Inventaire Caisses</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f3f6fa;color:#142536;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    header{background:#102a43;color:white;padding:22px 18px;border-radius:0 0 22px 22px}
+    header h1{margin:0 0 5px;font-size:23px}
+    header p{margin:0;color:#d4e2ef;font-size:13px}
+    main{max-width:650px;margin:auto;padding:14px}
+    .card{background:white;border-radius:16px;padding:16px;margin-bottom:13px;box-shadow:0 2px 10px #17324d0d}
+    h2{font-size:17px;margin:0 0 13px}
+    .row{display:flex;gap:10px;align-items:center}
+    .row>*{flex:1}
+    label{display:block;color:#607080;font-size:12px;font-weight:650;margin-bottom:6px}
+    input{width:100%;padding:12px;border:1px solid #d5dee8;border-radius:11px;font-size:17px}
+    button{border:0;border-radius:12px;padding:13px;font-size:15px;font-weight:700;cursor:pointer}
+    .primary{background:#1769aa;color:white}
+    .secondary{background:#e8f0f8;color:#102a43}
+    .danger{background:#fff0ef;color:#b42318}
+    .big{font-size:32px;font-weight:800}
+    .muted,.hint{color:#607080}
+    .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .stat{background:#f3f7fb;padding:13px;border-radius:12px}
+    .stat small{display:block;color:#607080}
+    .stat strong{font-size:25px}
+    .item,.history-entry{border-top:1px solid #edf1f5;padding:11px 0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .item small,.history-entry small{display:block;color:#607080;margin-top:3px}
+    .hint{font-size:12px;line-height:1.45}
+    #status{min-height:22px;font-size:13px;color:#607080;margin-top:8px}
+    .hidden{display:none!important}
+    footer{text-align:center;color:#718096;font-size:11px;padding:12px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Inventaire Caisses</h1>
+    <p>Comptage simple des pièces par caisse</p>
+  </header>
+
+  <main>
+    <section class="card" id="countCard">
+      <div class="row">
+        <div>
+          <div class="muted" style="font-size:12px">CAISSE EN COURS</div>
+          <div class="big" id="activeCase">1</div>
+        </div>
+        <div style="text-align:right">
+          <div class="muted" style="font-size:12px">TOTAL CAISSE</div>
+          <div class="big" id="caseTotal">0</div>
+          <small>pièces</small>
+        </div>
+      </div>
+
+      <div id="status">Caisse 1 prête.</div>
+
+      <div style="margin-top:14px">
+        <label for="manualQty">Ajouter une quantité (niveau suivant automatique)</label>
+        <div class="row">
+          <input id="manualQty" type="number" min="0" placeholder="Nombre de pièces" inputmode="numeric">
+          <button class="primary" id="addManual">Ajouter</button>
+        </div>
+      </div>
+
+      <h2 style="margin-top:19px">Niveaux comptés</h2>
+      <div id="levels"><div class="hint">Aucun niveau compté.</div></div>
+
+      <div class="row" style="margin-top:13px">
+        <button class="secondary" id="undoBtn" disabled>Annuler dernier niveau</button>
+        <button class="danger" id="finishBtn">Terminer la caisse</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Récapitulatif de l'inventaire</h2>
+      <div class="stats">
+        <div class="stat">
+          <small>Total de toutes les caisses</small>
+          <strong id="grandTotal">0</strong>
+          <small>pièces</small>
+        </div>
+        <div class="stat">
+          <small>Caisses terminées</small>
+          <strong id="caseCount">0</strong>
+          <small>caisses</small>
+        </div>
+      </div>
+
+      <div id="history" style="margin-top:13px">
+        <div class="hint">Les caisses terminées apparaîtront ici.</div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <button class="secondary" id="exportBtn">Exporter CSV</button>
+        <button class="danger" id="clearBtn">Effacer l'historique</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>Données conservées localement dans ce navigateur.</footer>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const HISTORY_KEY = 'iv_history_v2';
+    const CURRENT_KEY = 'iv_current_v2';
+
+    let historyData = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    let current = JSON.parse(localStorage.getItem(CURRENT_KEY) || 'null');
+
+    const persistHistory = () => localStorage.setItem(HISTORY_KEY, JSON.stringify(historyData));
+    const persistCurrent = () => {
+      if (current) localStorage.setItem(CURRENT_KEY, JSON.stringify(current));
+      else localStorage.removeItem(CURRENT_KEY);
+    };
+    const total = levels => levels.reduce((sum, item) => sum + item.qty, 0);
+    const setStatus = text => { $('status').textContent = text; };
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+
+    function getNextCaseId() {
+      const ids = historyData
+        .map(h => parseInt(String(h.id), 10))
+        .filter(n => Number.isFinite(n) && n > 0);
+      return ids.length ? Math.max(...ids) + 1 : 1;
+    }
+
+    function renumber() {
+      if (!current) return;
+      current.levels.forEach((entry, idx) => { entry.index = idx + 1; });
+    }
+
+    function createCase(id) {
+      current = { id: String(id), started: new Date().toISOString(), levels: [] };
+      persistCurrent();
+      renderCurrent();
+      setStatus(`Caisse ${current.id} démarrée.`);
+    }
+
+    function renderCurrent() {
+      if (!current) return;
+      renumber();
+      $('activeCase').textContent = current.id;
+      $('caseTotal').textContent = total(current.levels);
+      $('levels').innerHTML = current.levels.length
+        ? current.levels.map((e, i) => `
+            <div class="item">
+              <div>
+                <strong>Niveau ${e.index}</strong>
+                <small>${new Date(e.time).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small>
+              </div>
+              <div>
+                <strong>${e.qty} pièces</strong>
+                <button class="danger" style="padding:6px 9px;font-size:12px" data-del="${i}">Supprimer</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div class="hint">Aucun niveau compté.</div>';
+
+      document.querySelectorAll('[data-del]').forEach(btn => {
+        btn.onclick = () => {
+          current.levels.splice(+btn.dataset.del, 1);
+          renumber();
+          persistCurrent();
+          renderCurrent();
+        };
+      });
+
+      $('undoBtn').disabled = !current.levels.length;
+    }
+
+    function addLevel(qty) {
+      if (!current || !Number.isFinite(qty) || qty < 0) return;
+      const idx = current.levels.length + 1;
+      current.levels.push({ index: idx, qty, time: new Date().toISOString() });
+      renumber();
+      persistCurrent();
+      renderCurrent();
+      $('manualQty').value = '';
+      $('manualQty').focus();
+      setStatus(`Niveau ${idx} enregistré : ${qty} pièces.`);
+    }
+
+    function finishCase() {
+      if (!current) return;
+      if (!current.levels.length && !confirm('Aucun niveau compté. Terminer quand même cette caisse ?')) return;
+
+      const finishedCase = {
+        id: current.id,
+        started: current.started,
+        finished: new Date().toISOString(),
+        levels: current.levels,
+        total: total(current.levels)
+      };
+
+      historyData.unshift(finishedCase);
+      persistHistory();
+      renderSummary();
+
+      const nextId = getNextCaseId();
+      createCase(nextId);
+      setStatus(`Caisse ${finishedCase.id} terminée (${finishedCase.total} pièces). Caisse ${nextId} démarrée.`);
+    }
+
+    function renderSummary() {
+      const grand = historyData.reduce((sum, h) => sum + h.total, 0);
+      $('grandTotal').textContent = grand;
+      $('caseCount').textContent = historyData.length;
+
+      $('history').innerHTML = historyData.length
+        ? historyData.map((h, i) => `
+            <div class="history-entry">
+              <div>
+                <strong>Caisse ${esc(h.id)}</strong>
+                <small>${new Date(h.finished).toLocaleString('fr-FR')} • ${h.levels.length} niveaux</small>
+              </div>
+              <div style="text-align:right">
+                <strong>${h.total} pièces</strong><br>
+                <button class="secondary" style="padding:6px 9px;margin-top:5px;font-size:12px" data-detail="${i}">Détails</button>
+              </div>
+              <div class="hint hidden" style="flex-basis:100%" id="detail${i}">
+                ${h.levels.map(e => `Niveau ${e.index} : ${e.qty} pièces`).join(' • ')}
+              </div>
+            </div>
+          `).join('')
+        : '<div class="hint">Les caisses terminées apparaîtront ici.</div>';
+
+      document.querySelectorAll('[data-detail]').forEach(btn => {
+        btn.onclick = () => $('detail' + btn.dataset.detail).classList.toggle('hidden');
+      });
+    }
+
+    $('addManual').onclick = () => {
+      const raw = $('manualQty').value;
+      if (raw === '') return;
+      addLevel(Number(raw));
+    };
+
+    $('manualQty').addEventListener('keydown', e => {
+      if (e.key === 'Enter') $('addManual').click();
+    });
+
+    $('undoBtn').onclick = () => {
+      if (!current?.levels.length) return;
+      const removed = current.levels.pop();
+      renumber();
+      persistCurrent();
+      renderCurrent();
+      setStatus(`Niveau ${removed.index} annulé.`);
+    };
+
+    $('finishBtn').onclick = finishCase;
+
+    $('exportBtn').onclick = () => {
+      if (!historyData.length) {
+        alert('Aucun inventaire à exporter.');
+        return;
+      }
+      const rows = [['Caisse', 'Date clôture', 'Niveau', 'Quantité niveau', 'Total caisse']];
+      historyData.forEach(h => {
+        h.levels.forEach(l => {
+          rows.push([h.id, new Date(h.finished).toLocaleString('fr-FR'), l.index, l.qty, h.total]);
+        });
+      });
+      const csv = '\ufeff' + rows.map(r => r.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      link.download = 'inventaire-caisses.csv';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    };
+
+    $('clearBtn').onclick = () => {
+      if (!confirm("Effacer définitivement tout l'historique ?")) return;
+      historyData = [];
+      persistHistory();
+      renderSummary();
+      if (!current || !current.levels.length) {
+        createCase(1);
+      }
+    };
+
+    if (!current) {
+      createCase(getNextCaseId());
+    } else {
+      renderCurrent();
+      setStatus(`Caisse ${current.id} restaurée.`);
+    }
+    renderSummary();
+
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
